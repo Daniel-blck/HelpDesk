@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · HelpDesk Copilot{% endblock %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Service desk · last 30 days</h1></div>
+
+<div class="kpis">
+  <div class="kpi"><span>Open tickets</span><strong>{{ s.kpi.open_tickets }}</strong></div>
+  <div class="kpi"><span>Resolution SLA met</span><strong>{{ s.kpi.resolve_sla_pct or '—' }}%</strong></div>
+  <div class="kpi"><span>Response SLA met</span><strong>{{ s.kpi.response_sla_pct or '—' }}%</strong></div>
+  <div class="kpi"><span>Avg first response</span><strong>{{ s.kpi.avg_response_minutes or '—' }} min</strong></div>
+  <div class="kpi warn"><a href="/tickets?sla=at_risk"><span>At risk now</span><strong>{{ s.kpi.at_risk }}</strong></a></div>
+  <div class="kpi bad"><a href="/tickets?sla=breached&status=open"><span>Breached, still open</span><strong>{{ s.kpi.breached_open }}</strong></a></div>
+</div>
+
+<div class="charts">
+  <section class="card wide"><h2>Tickets per day and SLA %</h2><canvas id="daily" height="110"></canvas></section>
+  <section class="card"><h2>By category</h2><canvas id="cat" height="220"></canvas></section>
+  <section class="card"><h2>By priority</h2>
+    <table class="grid compact">
+      <thead><tr><th>Priority</th><th>Tickets</th><th>Breached</th></tr></thead>
+      <tbody>{% for p in s.by_priority %}
+        <tr><td><span class="pri {{ p.priority }}">{{ p.priority }}</span> {{ p.label }}</td><td>{{ p.tickets }}</td><td>{{ p.breached }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+    <h2>Triage quality</h2>
+    <p class="muted small">How often agents kept the automatic category and priority after review.</p>
+    <table class="grid compact">
+      <thead><tr><th>Engine</th><th>Reviewed</th><th>Category kept</th><th>Priority kept</th></tr></thead>
+      <tbody>{% for a in s.agreement %}
+        <tr><td>{{ 'Claude' if a.source == 'llm' else 'Rules' }}</td><td>{{ a.reviewed }}</td><td>{{ a.category_agreement_pct }}%</td><td>{{ a.priority_agreement_pct }}%</td></tr>
+      {% else %}<tr><td colspan="4" class="muted">No reviewed tickets yet.</td></tr>{% endfor %}</tbody>
+    </table>
+    <p class="muted small">AI calls: {{ s.ai_usage.calls }} · tokens in/out {{ s.ai_usage.input_tokens }}/{{ s.ai_usage.output_tokens }}
+      · avg {{ s.ai_usage.avg_latency_ms or '—' }} ms · fallbacks to rules {{ s.ai_usage.fallbacks }}</p>
+  </section>
+</div>
+
+<script>
+  const daily = {{ s.daily | tojson }};
+  const cats = {{ s.by_category | tojson }};
+  new Chart(document.getElementById('daily'), {
+    data: {
+      labels: daily.map(d => d.day),
+      datasets: [
+        { type: 'bar', label: 'Tickets', data: daily.map(d => d.tickets), backgroundColor: '#c7d2fe', yAxisID: 'y' },
+        { type: 'line', label: 'Resolution SLA %', data: daily.map(d => d.resolve_sla_pct), borderColor: '#4f46e5', tension: .3, yAxisID: 'pct' },
+      ]
+    },
+    options: { scales: { y: { beginAtZero: true, title: { display: true, text: 'tickets' } },
+                         pct: { position: 'right', min: 0, max: 100, grid: { drawOnChartArea: false }, title: { display: true, text: '%' } } } }
+  });
+  new Chart(document.getElementById('cat'), {
+    type: 'bar',
+    data: { labels: cats.map(c => c.category), datasets: [{ label: 'Tickets', data: cats.map(c => c.tickets), backgroundColor: '#818cf8' }] },
+    options: { indexAxis: 'y', plugins: { legend: { display: false } } }
+  });
+</script>
+{% endblock %}

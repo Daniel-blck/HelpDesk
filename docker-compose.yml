@@ -1,0 +1,59 @@
+# Local stack:  docker compose up -d --build
+#   app      http://localhost:8000
+#   n8n      http://localhost:5678
+#   postgres localhost:5433 (user/password/db: helpdesk)
+name: helpdesk-copilot
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: helpdesk
+      POSTGRES_PASSWORD: helpdesk
+      POSTGRES_DB: helpdesk
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs only when the data volume is empty (first start).
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U helpdesk -d helpdesk"]
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://helpdesk:helpdesk@db:5432/helpdesk
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    environment:
+      GENERIC_TIMEZONE: Europe/Warsaw
+      TZ: Europe/Warsaw
+      N8N_SECURE_COOKIE: "false"
+      # The workflows read HELPDESK_API_URL and TELEGRAM_CHAT_ID via $env.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      HELPDESK_API_URL: http://app:8000
+      HELPDESK_PUBLIC_URL: http://localhost:8000
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    ports:
+      - "127.0.0.1:5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/workflows:ro
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  n8n_data:

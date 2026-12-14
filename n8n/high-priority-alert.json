@@ -1,0 +1,63 @@
+{
+  "id": "Q8uthI675rDFfOJT",
+  "name": "HelpDesk: P1/P2 alert",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "helpdesk-high-priority",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "b2e2d4d3-0002-4b9f-8d22-000000000001",
+      "name": "New P1/P2 ticket",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b2e2d4d3-0002-4b9f-8d22-0000000000aa"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ ($json.body.priority === 'P1' ? '🚨' : '⚠️') + ' New ' + $json.body.priority + ' ticket #' + $json.body.ticket_id + '\\n' + $json.body.category + ': ' + $json.body.summary + ($json.body.needs_human ? '\\n👤 Needs human review' : '') + '\\n' + $env.HELPDESK_PUBLIC_URL + '/tickets/' + $json.body.ticket_id }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "b2e2d4d3-0002-4b9f-8d22-000000000002",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "helpdeskTelegram01",
+          "name": "HelpDesk Telegram bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "New P1/P2 ticket": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

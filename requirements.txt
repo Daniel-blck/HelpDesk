@@ -1,0 +1,9 @@
+fastapi==0.168.1
+uvicorn[standard]==0.57.0
+jinja2==3.1.6
+python-multipart==0.0.34
+pydantic[email]==2.14.4
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+anthropic==2.21.0
+httpx==0.29.0

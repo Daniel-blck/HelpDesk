@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}HelpDesk Copilot{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/tickets"><span class="logo">HD</span> HelpDesk Copilot</a>
+    <nav>
+      <a href="/tickets" class="{{ 'active' if request.url.path.startswith('/tickets') }}">Queue</a>
+      <a href="/dashboard" class="{{ 'active' if request.url.path == '/dashboard' }}">Dashboard</a>
+      <a href="/portal" class="{{ 'active' if request.url.path == '/portal' }}">Employee portal</a>
+      <a href="/about" class="{{ 'active' if request.url.path == '/about' }}">How it works</a>
+      <a href="/docs">API</a>
+    </nav>
+    <span class="engine {{ 'on' if llm_enabled else 'off' }}"
+          title="{{ 'Triage by ' ~ model_name if llm_enabled else 'No API key: rule-based triage' }}">
+      {{ 'AI triage: ' ~ model_name if llm_enabled else 'Rule-based triage' }}
+    </span>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer>Personal portfolio project · synthetic demo data</footer>
+</body>
+</html>

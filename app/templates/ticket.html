@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}#{{ t.id }} {{ t.subject }} · HelpDesk Copilot{% endblock %}
+{% block content %}
+<p><a href="/tickets">← Queue</a></p>
+<div class="page-head">
+  <h1>#{{ t.id }} · {{ t.subject }}</h1>
+  <div>
+    {% if t.priority %}<span class="pri {{ t.priority }}">{{ t.priority }}</span>{% endif %}
+    <span class="status {{ t.status }}">{{ t.status }}</span>
+    <span class="sla {{ t.sla_state }}">SLA: {{ t.sla_state.replace('_',' ') }}</span>
+  </div>
+</div>
+
+<div class="columns">
+  <div>
+    <section class="card">
+      <div class="muted small">{{ t.requester_name }} &lt;{{ t.requester_email }}&gt; · via {{ t.channel }} ·
+        {{ t.created_at.strftime('%d %b %Y %H:%M') }}</div>
+      <p class="description">{{ t.description }}</p>
+    </section>
+
+    {% if auto %}
+    <section class="card ai">
+      <h2>{{ 'AI triage' if auto.source == 'llm' else 'Rule-based triage' }}
+        <span class="muted small">{{ auto.model }}{% if auto.latency_ms %} · {{ auto.latency_ms }} ms{% endif %}
+        {% if auto.input_tokens %} · {{ auto.input_tokens }}/{{ auto.output_tokens }} tokens{% endif %}</span>
+      </h2>
+      {% if auto.error %}<div class="notice warn small">Claude was unavailable, rules were used: {{ auto.error }}</div>{% endif %}
+      <p><strong>{{ auto.summary }}</strong></p>
+      <dl class="facts">
+        <dt>Category</dt><dd>{{ auto.category }}</dd>
+        <dt>Impact / urgency</dt><dd>{{ auto.impact }} / {{ auto.urgency }} → <span class="pri {{ auto.priority }}">{{ auto.priority }}</span></dd>
+        <dt>Confidence</dt><dd>{{ auto.confidence }}</dd>
+        <dt>Needs human</dt><dd>{{ 'yes' if auto.needs_human else 'no' }}</dd>
+      </dl>
+      {% if articles %}
+      <h3>Knowledge base</h3>
+      <ul class="kb">
+        {% for a in articles %}<li><details><summary>{{ a.title }}</summary><pre>{{ a.body }}</pre></details></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section class="card">
+      <h2>Reply to requester</h2>
+      <p class="muted small">Draft written by the triage step. Edit it before sending: nothing is sent automatically.</p>
+      <form method="post" action="/tickets/{{ t.id }}/reply">
+        <textarea name="body" rows="10">{{ auto.suggested_reply if auto and not t.first_response_at else '' }}</textarea>
+        <button class="primary">Send reply</button>
+        {% if t.first_response_at %}<span class="muted small">First response sent {{ t.first_response_at.strftime('%d %b %H:%M') }}</span>{% endif %}
+      </form>
+    </section>
+  </div>
+
+  <aside>
+    <section class="card">
+      <h2>SLA</h2>
+      <dl class="facts">
+        <dt>Response due</dt><dd>{{ t.response_due_at.strftime('%d %b %H:%M') if t.response_due_at else '—' }}
+          {% if t.response_sla_met == true %}✓{% elif t.response_sla_met == false %}<span class="bad">breached</span>{% endif %}</dd>
+        <dt>Resolve due</dt><dd>{{ t.resolve_due_at.strftime('%d %b %H:%M') if t.resolve_due_at else '—' }}
+          {% if t.resolve_sla_met == true %}✓{% elif t.resolve_sla_met == false %}<span class="bad">breached</span>{% endif %}</dd>
+        <dt>Assignee</dt><dd>{{ t.assignee or '—' }}</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>Review triage</h2>
+      <form method="post" action="/tickets/{{ t.id }}/review" class="form">
+        <label>Category
+          <select name="category">{% for c in categories %}<option {{ 'selected' if triage and triage.category == c }}>{{ c }}</option>{% endfor %}</select>
+        </label>
+        <label>Impact
+          <select name="impact">{% for l in levels %}<option {{ 'selected' if triage and triage.impact == l }}>{{ l }}</option>{% endfor %}</select>
+        </label>
+        <label>Urgency
+          <select name="urgency">{% for l in levels %}<option {{ 'selected' if triage and triage.urgency == l }}>{{ l }}</option>{% endfor %}</select>
+        </label>
+        <button>Confirm / correct</button>
+      </form>
+      <form method="post" action="/tickets/{{ t.id }}/retriage"><button class="link">Run automatic triage again</button></form>
+    </section>
+
+    <section class="card">
+      <h2>Status</h2>
+      <form method="post" action="/tickets/{{ t.id }}/status" class="inline">
+        <select name="status">{% for s in statuses %}<option {{ 'selected' if t.status == s }}>{{ s }}</option>{% endfor %}</select>
+        <button>Update</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>History</h2>
+      <ol class="timeline">
+        {% for e in events %}
+        <li><span class="muted small">{{ e.created_at.strftime('%d %b %H:%M') }}</span>
+          <strong>{{ e.event_type.replace('_',' ') }}</strong> · {{ e.actor }}
+          {% if e.payload.priority %}<span class="pri {{ e.payload.priority }}">{{ e.payload.priority }}</span>{% endif %}
+          {% if e.payload.status %}→ {{ e.payload.status }}{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+  </aside>
+</div>
+{% endblock %}

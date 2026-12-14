@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Report an IT problem · HelpDesk Copilot{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1>Report an IT problem</h1>
+  <p class="muted">This is what an employee sees. Write in English, Polish or Ukrainian: the ticket is
+    categorised and prioritised automatically, and an agent reviews it.</p>
+
+  {% if created %}
+  <div class="notice success">
+    Ticket <a href="/tickets/{{ created }}">#{{ created }}</a> was created and triaged.
+    <a href="/tickets/{{ created }}">Open it as an agent →</a>
+  </div>
+  {% endif %}
+
+  <form method="post" action="/portal" class="card form" id="portal-form">
+    <div class="row">
+      <label>Your name <input name="requester_name" required minlength="2" maxlength="100" placeholder="Anna Nowak"></label>
+      <label>Work e-mail <input name="requester_email" type="email" required placeholder="anna.nowak@example.com"></label>
+    </div>
+    <label>Subject <input name="subject" required minlength="3" maxlength="200" placeholder="VPN disconnects every few minutes"></label>
+    <label>What happened?
+      <textarea name="description" required minlength="5" maxlength="5000" rows="7"
+        placeholder="Since this morning the VPN drops every 5 minutes. I have a client call at 14:00."></textarea>
+    </label>
+    <div class="examples">
+      <span class="muted">Try an example:</span>
+      <button type="button" class="chip" data-s="Clicked a link in a strange invoice email"
+        data-d="I got an email about an unpaid invoice from a supplier I don't know and clicked the link. It asked for my Microsoft password and I typed it in. Now I'm worried.">Phishing</button>
+      <button type="button" class="chip" data-s="Nikt w biurze nie może drukować"
+        data-d="Od rana cały dział księgowości nie może nic wydrukować, drukarka na 2 piętrze pokazuje błąd. Mamy dziś termin wysyłki faktur.">Printer (PL)</button>
+      <button type="button" class="chip" data-s="New monitor for home office"
+        data-d="Hi, could I get a second monitor for my home office? No rush, next week is fine.">Low priority request</button>
+    </div>
+    <button class="primary" type="submit">Submit ticket</button>
+  </form>
+</section>
+<script>
+  document.querySelectorAll('.chip').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var f = document.getElementById('portal-form');
+      f.subject.value = b.dataset.s; f.description.value = b.dataset.d;
+      if (!f.requester_name.value) f.requester_name.value = 'Demo User';
+      if (!f.requester_email.value) f.requester_email.value = 'demo.user@example.com';
+    });
+  });
+  document.getElementById('portal-form').addEventListener('submit', function (e) {
+    var btn = e.target.querySelector('button[type=submit]');
+    btn.disabled = true; btn.textContent = 'Triaging…';
+  });
+</script>
+{% endblock %}

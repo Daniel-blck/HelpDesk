@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}How it works · HelpDesk Copilot{% endblock %}
+{% block content %}
+<section class="narrow prose">
+  <h1>How it works</h1>
+  <ol>
+    <li><strong>Employee submits a ticket</strong> through the portal or the JSON API (n8n can forward e-mail or Telegram messages).</li>
+    <li><strong>Knowledge-base search.</strong> PostgreSQL full-text search finds the articles most related to the ticket.</li>
+    <li><strong>Triage.</strong> Claude reads the ticket and the articles and returns a structured result: category,
+      impact, urgency, a one-line summary and a draft reply in the requester's language. Without an API key,
+      a transparent keyword engine does the same job.</li>
+    <li><strong>Priority and SLA.</strong> The priority is <em>not</em> chosen by the AI. It is calculated from impact × urgency
+      with the matrix below, and SLA due dates come from the <code>sla_policies</code> table.</li>
+    <li><strong>Human review.</strong> The agent confirms or corrects the triage and edits the reply before sending it.
+      Every decision is stored, which is how the dashboard measures how often the AI was right.</li>
+    <li><strong>Monitoring.</strong> An n8n workflow polls <code>/api/sla/at-risk</code> and alerts the team on Telegram before an SLA is breached.</li>
+  </ol>
+
+  <h2>Priority matrix</h2>
+  <table class="grid compact matrix">
+    <thead><tr><th>Impact ↓ / Urgency →</th><th>high</th><th>medium</th><th>low</th></tr></thead>
+    <tbody>
+      {% for impact in levels %}
+      <tr><th>{{ impact }}</th>
+        {% for urgency in levels %}{% set p = matrix[(impact, urgency)] %}<td><span class="pri {{ p }}">{{ p }}</span></td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>SLA targets</h2>
+  <table class="grid compact">
+    <thead><tr><th>Priority</th><th>First response</th><th>Resolution</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pri P1">P1</span> Critical</td><td>15 min</td><td>4 h</td></tr>
+      <tr><td><span class="pri P2">P2</span> High</td><td>1 h</td><td>8 h</td></tr>
+      <tr><td><span class="pri P3">P3</span> Medium</td><td>4 h</td><td>24 h</td></tr>
+      <tr><td><span class="pri P4">P4</span> Low</td><td>8 h</td><td>72 h</td></tr>
+    </tbody>
+  </table>
+  <p class="muted small">Calendar time, not business hours: a simplification documented in the README.</p>
+</section>
+{% endblock %}

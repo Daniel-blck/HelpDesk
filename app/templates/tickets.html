@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Queue · HelpDesk Copilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Ticket queue</h1>
+  <a class="button" href="/portal">+ New ticket</a>
+</div>
+
+<form class="filters" method="get">
+  <input name="q" value="{{ filters.q }}" placeholder="Search subject">
+  <select name="status">
+    <option value="">All statuses</option>
+    {% for s in statuses %}<option {{ 'selected' if filters.status == s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <select name="priority">
+    <option value="">All priorities</option>
+    {% for p in ['P1','P2','P3','P4'] %}<option {{ 'selected' if filters.priority == p }}>{{ p }}</option>{% endfor %}
+  </select>
+  <select name="sla">
+    <option value="">Any SLA state</option>
+    {% for s in ['on_track','at_risk','breached','met','untriaged'] %}
+      <option value="{{ s }}" {{ 'selected' if filters.sla == s }}>{{ s.replace('_',' ') }}</option>
+    {% endfor %}
+  </select>
+  <button>Filter</button>
+  {% if filters.q or filters.status or filters.priority or filters.sla %}<a href="/tickets">Reset</a>{% endif %}
+</form>
+
+<table class="grid">
+  <thead>
+    <tr><th>#</th><th>Pri</th><th>Subject</th><th>Category</th><th>Status</th><th>SLA</th><th>Due</th><th>Created</th></tr>
+  </thead>
+  <tbody>
+  {% for t in tickets %}
+    <tr onclick="location.href='/tickets/{{ t.id }}'">
+      <td class="muted">{{ t.id }}</td>
+      <td>{% if t.priority %}<span class="pri {{ t.priority }}">{{ t.priority }}</span>{% endif %}</td>
+      <td><a href="/tickets/{{ t.id }}">{{ t.subject }}</a><div class="muted small">{{ t.requester_name }} · {{ t.channel }}</div></td>
+      <td>{{ t.category or '—' }}</td>
+      <td><span class="status {{ t.status }}">{{ t.status }}</span></td>
+      <td><span class="sla {{ t.sla_state }}">{{ t.sla_state.replace('_',' ') }}</span></td>
+      <td class="small">{{ t.resolve_due_at.strftime('%d %b %H:%M') if t.resolve_due_at else '—' }}</td>
+      <td class="small muted">{{ t.created_at.strftime('%d %b %H:%M') }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="muted">No tickets match these filters.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,117 @@
+{
+  "id": "As22fDjYlDF5jxJD",
+  "name": "HelpDesk: SLA monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "a1f1c3c2-0001-4a8e-9c11-000000000001",
+      "name": "Every 10 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.HELPDESK_API_URL }}/api/sla/at-risk",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1f1c3c2-0001-4a8e-9c11-000000000002",
+      "name": "Get at-risk tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build one Telegram message; return nothing when all SLAs are fine.\nconst data = $input.first().json;\nif (!data.count) return [];\n\nconst lines = data.tickets.slice(0, 10).map(t => {\n  const left = t.minutes_left < 0\n    ? `overdue by ${-t.minutes_left} min`\n    : `${t.minutes_left} min left`;\n  const icon = t.sla_state === 'breached' ? '🔴' : '🟠';\n  return `${icon} #${t.id} ${t.priority} ${t.subject} (${left}, ${t.assignee || 'unassigned'})`;\n});\n\nconst text = [`⏰ SLA alert: ${data.count} ticket(s) need attention`, '', ...lines].join('\\n');\nreturn [{ json: { text } }];"
+      },
+      "id": "a1f1c3c2-0001-4a8e-9c11-000000000003",
+      "name": "Format alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a1f1c3c2-0001-4a8e-9c11-000000000004",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "helpdeskTelegram01",
+          "name": "HelpDesk Telegram bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 10 minutes": {
+      "main": [
+        [
+          {
+            "node": "Get at-risk tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get at-risk tickets": {
+      "main": [
+        [
+          {
+            "node": "Format alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format alert": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
