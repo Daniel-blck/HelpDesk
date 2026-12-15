@@ -7,13 +7,15 @@
   <link rel="stylesheet" href="/static/style.css">
   {% block head %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <header class="topbar">
-    <a class="brand" href="/tickets"><span class="logo">HD</span> HelpDesk Copilot</a>
+    <a class="brand" href="/"><span class="logo">HD</span> HelpDesk Copilot</a>
     <nav>
+      <a href="/" class="{{ 'active' if request.url.path == '/' }}">Overview</a>
+      <a href="/portal" class="{{ 'active' if request.url.path == '/portal' }}">Submit a ticket</a>
       <a href="/tickets" class="{{ 'active' if request.url.path.startswith('/tickets') }}">Queue</a>
+      <a href="/board" class="{{ 'active' if request.url.path == '/board' }}">SLA board</a>
       <a href="/dashboard" class="{{ 'active' if request.url.path == '/dashboard' }}">Dashboard</a>
-      <a href="/portal" class="{{ 'active' if request.url.path == '/portal' }}">Employee portal</a>
       <a href="/about" class="{{ 'active' if request.url.path == '/about' }}">How it works</a>
       <a href="/docs">API</a>
     </nav>

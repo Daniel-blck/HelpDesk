@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}HelpDesk Copilot · AI-assisted IT service desk{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="hero-text">
+    <span class="eyebrow">Portfolio project · IT Service Desk · AI + SQL + automation</span>
+    <h1>Every ticket triaged in seconds.<br><span>A human stays in control.</span></h1>
+    <p class="lead">Employees describe a problem in English, Polish or Ukrainian. Claude classifies it and drafts
+      a reply, a deterministic ITIL matrix sets the priority, PostgreSQL tracks the SLA, and n8n alerts the
+      team on Telegram before a deadline is missed.</p>
+    <div class="cta">
+      <a class="button big" href="/portal">▶ Submit a test ticket and watch it live</a>
+      <a class="button ghost big" href="/board">Open the SLA wallboard</a>
+    </div>
+  </div>
+  <div class="hero-flow" aria-hidden="true">
+    <div class="node">📨<span>Ticket</span></div>
+    <div class="node">🔎<span>KB search</span></div>
+    <div class="node ai">🧠<span>Claude</span></div>
+    <div class="node">🎯<span>Priority</span></div>
+    <div class="node">⏱️<span>SLA</span></div>
+    <div class="node">📣<span>Alert</span></div>
+    <div class="node human">👤<span>Agent review</span></div>
+  </div>
+</section>
+
+<section class="numbers">
+  <div class="num"><strong>{{ totals.tickets }}</strong><span>tickets in the last 30 days</span></div>
+  <div class="num"><strong>{{ s.kpi.resolve_sla_pct or '—' }}%</strong><span>resolved within SLA</span></div>
+  <div class="num"><strong>{{ s.kpi.avg_response_minutes or '—' }} min</strong><span>average first response</span></div>
+  {% if ev %}<div class="num accent"><strong>{{ ev.engines.claude.category_pct if ev.engines.claude else ev.engines.rules.category_pct }}%</strong><span>categories right on first try (AI)</span></div>{% endif %}
+  <div class="num"><strong>3</strong><span>languages: EN · PL · UA</span></div>
+</section>
+
+<div class="home-grid">
+  {% if ev %}
+  <section class="card">
+    <h2>Measured, not guessed</h2>
+    <p class="muted small">Both engines on {{ ev.tickets }} labelled tickets ({{ ev.date }}). Script: <code>scripts/eval_triage.py</code>.</p>
+    {% set metrics = [("category_pct", "Correct category"), ("priority_pct", "Exact priority")] %}
+    {% for key, label in metrics %}
+    <div class="cmp">
+      <div class="cmp-label">{{ label }}</div>
+      {% for name, e in ev.engines.items() %}
+      <div class="cmp-row">
+        <span class="cmp-name">{{ 'Claude' if name == 'claude' else 'Keyword rules' }}</span>
+        <span class="cmp-bar {{ name }}"><span style="width: {{ e[key] }}%"></span></span>
+        <strong>{{ e[key] }}%</strong>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+    <p class="small">Known weakness, documented in the README: Claude over-rates impact for single-user problems.
+      The fix is a calibrated prompt checked on a separate held-out set.</p>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Why it is built this way</h2>
+    <ul class="why">
+      <li><strong>AI suggests, rules decide.</strong> Claude estimates impact and urgency; the priority comes from a fixed matrix anyone can audit.</li>
+      <li><strong>Nothing is sent automatically.</strong> An agent confirms the triage and edits the draft. Every correction is stored and measured.</li>
+      <li><strong>Fails safely.</strong> The ticket is saved before AI runs. If the API is down, a rule engine takes over.</li>
+      <li><strong>Prompt-injection aware.</strong> Ticket text is treated as data, and the model can only fill fields a human reviews.</li>
+      <li><strong>SQL does the reporting.</strong> SLA states, daily KPIs and AI agreement are PostgreSQL views.</li>
+    </ul>
+  </section>
+</div>
+
+<section class="stack">
+  {% for t in ["Python 3.13", "FastAPI", "PostgreSQL 17", "raw SQL · views · full-text search", "Claude API · structured outputs", "n8n", "Telegram", "Docker Compose", "pytest", "GitHub Actions"] %}
+  <span>{{ t }}</span>
+  {% endfor %}
+</section>
+{% endblock %}

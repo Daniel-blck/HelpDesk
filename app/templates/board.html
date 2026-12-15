@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}SLA board · HelpDesk Copilot{% endblock %}
+{% block body_class %}wallboard{% endblock %}
+{% block content %}
+<div class="wb-head">
+  <div>
+    <h1>SLA wallboard</h1>
+    <p class="wb-sub">Open tickets ordered by resolution deadline. Timers tick live; data refreshes every 20 s.</p>
+  </div>
+  <div class="wb-stats" id="wb-stats"></div>
+  <div class="wb-clock" id="wb-clock"></div>
+</div>
+<div class="wb-grid" id="wb-grid"><p class="wb-sub">Loading…</p></div>
+
+<script>
+(function () {
+  const grid = document.getElementById('wb-grid');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let tickets = [];
+
+  function fmt(ms) {
+    const neg = ms < 0; ms = Math.abs(ms);
+    const s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    const txt = d ? `${d}d ${h % 24}h` : h ? `${h}h ${String(m % 60).padStart(2, '0')}m`
+                                          : `${m}:${String(s % 60).padStart(2, '0')}`;
+    return neg ? '−' + txt : txt;
+  }
+
+  function state(t, now) {
+    const due = new Date(t.resolve_due_at), created = new Date(t.created_at);
+    const left = due - now, used = (now - created) / (due - created);
+    if (left < 0) return { cls: 'breached', left, used: 1 };
+    if (used > .75) return { cls: 'at_risk', left, used };
+    return { cls: 'on_track', left, used };
+  }
+
+  function render() {
+    const now = Date.now();
+    const counts = { on_track: 0, at_risk: 0, breached: 0 };
+    grid.innerHTML = tickets.length ? tickets.map(t => {
+      const st = state(t, now); counts[st.cls]++;
+      const respDue = new Date(t.response_due_at);
+      const resp = t.first_response_at
+        ? '<span class="ok">✓ responded</span>'
+        : (respDue < now ? `<span class="bad">no response, ${fmt(now - respDue)} late</span>`
+                         : `first response in ${fmt(respDue - now)}`);
+      return `<a class="wb-card ${st.cls}" href="/tickets/${t.id}">
+        <div class="wb-top"><span class="pri ${t.priority}">${t.priority}</span>
+          <span class="wb-id">#${t.id}</span><span class="wb-cat">${esc(t.category)}</span></div>
+        <div class="wb-subject">${esc(t.subject)}</div>
+        <div class="wb-timer">${st.left < 0 ? 'overdue ' + fmt(-st.left) : fmt(st.left)}</div>
+        <div class="wb-bar"><span style="width:${Math.min(100, st.used * 100).toFixed(1)}%"></span></div>
+        <div class="wb-meta">${resp} · ${esc(t.assignee || 'unassigned')} · ${esc(t.status)}</div>
+      </a>`;
+    }).join('') : '<p class="wb-sub">No open tickets. 🎉</p>';
+    document.getElementById('wb-stats').innerHTML =
+      `<span class="s on_track">${counts.on_track}<small>on track</small></span>
+       <span class="s at_risk">${counts.at_risk}<small>at risk</small></span>
+       <span class="s breached">${counts.breached}<small>breached</small></span>`;
+    document.getElementById('wb-clock').textContent =
+      new Date(now).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  async function load() {
+    try { tickets = (await (await fetch('/api/board')).json()).tickets; render(); } catch (e) { /* keep last data */ }
+  }
+  load(); setInterval(load, 20000); setInterval(render, 1000);
+})();
+</script>
+{% endblock %}

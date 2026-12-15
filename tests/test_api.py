@@ -98,3 +98,29 @@ def test_at_risk_endpoint_and_pages(client):
 def test_unknown_status_rejected(client):
     tid = new_ticket(client)["ticket"]["id"]
     assert client.post(f"/tickets/{tid}/status", data={"status": "deleted"}).status_code == 422
+
+
+def test_stream_pipeline_emits_every_step_in_order(client):
+    import json
+
+    r = client.post("/api/tickets/stream", json={
+        "requester_name": "Test User", "requester_email": "test@example.com",
+        "subject": "Printer error", "description": "The printer on floor 2 shows an error, not urgent.",
+    })
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/x-ndjson")
+    events = [json.loads(line) for line in r.text.splitlines() if line]
+    steps = [e["step"] for e in events]
+    assert steps == ["received", "kb", "triage_started", "triage", "priority", "sla", "notify", "done"]
+    done = events[-1]
+    assert done["suggested_reply"]
+    ticket = client.get(f"/api/tickets/{done['ticket_id']}").json()["ticket"]
+    assert ticket["priority"] == events[4]["priority"]
+
+
+def test_board_and_home(client):
+    new_ticket(client)
+    board = client.get("/api/board").json()["tickets"]
+    assert len(board) == 1 and board[0]["priority"] == "P1"
+    assert client.get("/").status_code == 200
+    assert client.get("/board").status_code == 200

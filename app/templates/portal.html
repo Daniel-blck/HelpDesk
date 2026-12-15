@@ -1,52 +1,241 @@
 {% extends "base.html" %}
 {% block title %}Report an IT problem · HelpDesk Copilot{% endblock %}
 {% block content %}
-<section class="narrow">
-  <h1>Report an IT problem</h1>
-  <p class="muted">This is what an employee sees. Write in English, Polish or Ukrainian: the ticket is
-    categorised and prioritised automatically, and an agent reviews it.</p>
+<div class="portal">
+  <section>
+    <h1>Report an IT problem</h1>
+    <p class="muted">This is what an employee sees. Write in English, Polish or Ukrainian, then watch the
+      pipeline on the right process the ticket in real time.</p>
 
-  {% if created %}
-  <div class="notice success">
-    Ticket <a href="/tickets/{{ created }}">#{{ created }}</a> was created and triaged.
-    <a href="/tickets/{{ created }}">Open it as an agent →</a>
-  </div>
-  {% endif %}
+    {% if created %}
+    <div class="notice success">
+      Ticket <a href="/tickets/{{ created }}">#{{ created }}</a> was created and triaged.
+      <a href="/tickets/{{ created }}">Open it as an agent →</a>
+    </div>
+    {% endif %}
 
-  <form method="post" action="/portal" class="card form" id="portal-form">
-    <div class="row">
-      <label>Your name <input name="requester_name" required minlength="2" maxlength="100" placeholder="Anna Nowak"></label>
-      <label>Work e-mail <input name="requester_email" type="email" required placeholder="anna.nowak@example.com"></label>
+    <form method="post" action="/portal" class="card form" id="portal-form">
+      <div class="row">
+        <label>Your name <input name="requester_name" required minlength="2" maxlength="100" placeholder="Anna Nowak"></label>
+        <label>Work e-mail <input name="requester_email" type="email" required placeholder="anna.nowak@example.com"></label>
+      </div>
+      <label>Subject <input name="subject" required minlength="3" maxlength="200" placeholder="VPN disconnects every few minutes"></label>
+      <label>What happened?
+        <textarea name="description" required minlength="5" maxlength="5000" rows="7"
+          placeholder="Since this morning the VPN drops every 5 minutes. I have a client call at 14:00."></textarea>
+      </label>
+      <div class="examples">
+        <span class="muted">Try an example:</span>
+        <button type="button" class="chip" data-s="Clicked a link in a strange invoice email"
+          data-d="I got an email about an unpaid invoice from a supplier I don't know and clicked the link. It asked for my Microsoft password and I typed it in. Now I'm worried.">🎣 Phishing</button>
+        <button type="button" class="chip" data-s="Nikt w księgowości nie może drukować"
+          data-d="Od rana cały dział księgowości nie może nic wydrukować, drukarka na 2 piętrze pokazuje błąd E-204. Mamy dziś termin wysyłki faktur do klienta.">🖨️ Printer (PL)</button>
+        <button type="button" class="chip" data-s="Не працює VPN"
+          data-d="Не можу підключитися до VPN з дому, пише помилку сертифіката. Сьогодні о 15:00 у мене дзвінок з клієнтом.">🔒 VPN (UA)</button>
+        <button type="button" class="chip" data-s="Laptop battery is bulging"
+          data-d="The bottom of my laptop is bulging and it gets very hot when charging. Is it safe to keep using it?">🔋 Swollen battery</button>
+        <button type="button" class="chip" data-s="Second monitor for home office"
+          data-d="Hi, could I get a second monitor for my home office? No rush, next week is fine.">🖥️ Low priority</button>
+      </div>
+      <button class="primary" type="submit">Submit ticket</button>
+      <div class="notice warn small" id="form-error" hidden></div>
+    </form>
+  </section>
+
+  <section class="card pipeline-card" id="pipeline" aria-live="polite">
+    <div class="pipeline-head">
+      <h2>Live pipeline</h2>
+      <span class="muted small" id="total-time"></span>
     </div>
-    <label>Subject <input name="subject" required minlength="3" maxlength="200" placeholder="VPN disconnects every few minutes"></label>
-    <label>What happened?
-      <textarea name="description" required minlength="5" maxlength="5000" rows="7"
-        placeholder="Since this morning the VPN drops every 5 minutes. I have a client call at 14:00."></textarea>
-    </label>
-    <div class="examples">
-      <span class="muted">Try an example:</span>
-      <button type="button" class="chip" data-s="Clicked a link in a strange invoice email"
-        data-d="I got an email about an unpaid invoice from a supplier I don't know and clicked the link. It asked for my Microsoft password and I typed it in. Now I'm worried.">Phishing</button>
-      <button type="button" class="chip" data-s="Nikt w biurze nie może drukować"
-        data-d="Od rana cały dział księgowości nie może nic wydrukować, drukarka na 2 piętrze pokazuje błąd. Mamy dziś termin wysyłki faktur.">Printer (PL)</button>
-      <button type="button" class="chip" data-s="New monitor for home office"
-        data-d="Hi, could I get a second monitor for my home office? No rush, next week is fine.">Low priority request</button>
-    </div>
-    <button class="primary" type="submit">Submit ticket</button>
-  </form>
-</section>
+    <p class="muted small idle-hint">Submit a ticket to see each step as it happens on the server.</p>
+    <ol class="pipeline">
+      <li class="step" data-step="received">
+        <div class="dot"></div>
+        <div class="body"><div class="title">Ticket received <span class="ms"></span></div><div class="detail"></div></div>
+      </li>
+      <li class="step" data-step="kb">
+        <div class="dot"></div>
+        <div class="body"><div class="title">Knowledge-base search <span class="tag">PostgreSQL full-text</span> <span class="ms"></span></div><div class="detail"></div></div>
+      </li>
+      <li class="step" data-step="triage">
+        <div class="dot"></div>
+        <div class="body"><div class="title">AI analysis <span class="tag" id="engine-tag">{{ 'Claude' if llm_enabled else 'rule engine' }}</span> <span class="ms"></span></div><div class="detail"></div></div>
+      </li>
+      <li class="step" data-step="priority">
+        <div class="dot"></div>
+        <div class="body"><div class="title">Priority matrix <span class="tag">deterministic, not AI</span></div>
+          <div class="detail">
+            <table class="mini-matrix" id="mini-matrix">
+              <thead><tr><th></th><th>urgency high</th><th>medium</th><th>low</th></tr></thead>
+              <tbody>
+                {% for impact in levels %}
+                <tr><th>impact {{ impact }}</th>
+                  {% for urgency in levels %}<td data-cell="{{ impact }}-{{ urgency }}">{{ matrix[(impact, urgency)] }}</td>{% endfor %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </li>
+      <li class="step" data-step="sla">
+        <div class="dot"></div>
+        <div class="body"><div class="title">SLA clock started <span class="ms"></span></div><div class="detail"></div></div>
+      </li>
+      <li class="step" data-step="notify">
+        <div class="dot"></div>
+        <div class="body"><div class="title">Team alert <span class="tag">n8n → Telegram</span></div><div class="detail"></div></div>
+      </li>
+      <li class="step" data-step="done">
+        <div class="dot"></div>
+        <div class="body"><div class="title">Draft reply ready for the agent</div><div class="detail"></div></div>
+      </li>
+    </ol>
+  </section>
+</div>
+
 <script>
-  document.querySelectorAll('.chip').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var f = document.getElementById('portal-form');
-      f.subject.value = b.dataset.s; f.description.value = b.dataset.d;
-      if (!f.requester_name.value) f.requester_name.value = 'Demo User';
-      if (!f.requester_email.value) f.requester_email.value = 'demo.user@example.com';
+(function () {
+  const form = document.getElementById('portal-form');
+  const pipeline = document.getElementById('pipeline');
+  const order = ['received', 'kb', 'triage', 'priority', 'sla', 'notify', 'done'];
+  const step = name => pipeline.querySelector(`.step[data-step="${name}"]`);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const pri = p => `<span class="pri ${p}">${p}</span>`;
+  let countdownTimer = null, startedAt = 0;
+
+  document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => {
+    form.subject.value = b.dataset.s; form.description.value = b.dataset.d;
+    if (!form.requester_name.value) form.requester_name.value = 'Demo User';
+    if (!form.requester_email.value) form.requester_email.value = 'demo.user@example.com';
+  }));
+
+  function reset() {
+    pipeline.classList.add('running');
+    pipeline.querySelector('.idle-hint').hidden = true;
+    pipeline.querySelectorAll('.step').forEach(li => {
+      li.className = 'step';
+      li.querySelector('.ms') && (li.querySelector('.ms').textContent = '');
+      if (li.dataset.step !== 'priority') li.querySelector('.detail').innerHTML = '';
     });
+    pipeline.querySelectorAll('#mini-matrix td').forEach(td => td.className = '');
+    document.getElementById('total-time').textContent = '';
+    clearInterval(countdownTimer);
+  }
+
+  function activate(name) { const li = step(name); if (li && !li.classList.contains('done')) li.classList.add('active'); }
+  function complete(name, html, ms) {
+    const li = step(name);
+    li.classList.remove('active'); li.classList.add('done');
+    if (html !== undefined) li.querySelector('.detail').innerHTML = html;
+    if (ms !== undefined && li.querySelector('.ms')) li.querySelector('.ms').textContent = ms + ' ms';
+    const next = order[order.indexOf(name) + 1];
+    if (next) activate(next);
+  }
+
+  function fmtLeft(ms) {
+    if (ms <= 0) return 'overdue';
+    const m = Math.floor(ms / 60000), h = Math.floor(m / 60);
+    return h ? `${h} h ${m % 60} min` : `${m} min ${Math.floor(ms / 1000) % 60} s`;
+  }
+
+  const render = {
+    received: e => complete('received', `Saved as <a href="/tickets/${e.ticket_id}">#${e.ticket_id}</a> · channel ${esc(e.channel)}`, e.ms),
+    kb: e => complete('kb', e.articles.length
+      ? '<ul class="kb-hits">' + e.articles.map(a => {
+          const w = Math.max(8, Math.min(100, a.rank * 250));
+          return `<li><span class="bar" style="width:${w}%"></span><span>${esc(a.title)}</span></li>`;
+        }).join('') + '</ul>'
+      : 'No matching articles', e.ms),
+    triage_started: e => {
+      document.getElementById('engine-tag').textContent = e.engine === 'llm' ? e.model : 'rule engine';
+      step('triage').querySelector('.detail').innerHTML =
+        `<span class="thinking">${e.engine === 'llm' ? 'Claude is reading the ticket' : 'Matching keywords'}<i>.</i><i>.</i><i>.</i></span>`;
+    },
+    triage: e => complete('triage', `
+      ${e.error ? `<div class="notice warn small">Claude unavailable, rule engine used: ${esc(e.error)}</div>` : ''}
+      <p class="summary">“${esc(e.summary)}”</p>
+      <div class="chips">
+        <span class="chip static">📂 ${esc(e.category)}</span>
+        <span class="chip static">👥 impact: ${e.impact}</span>
+        <span class="chip static">⏱ urgency: ${e.urgency}</span>
+        <span class="chip static">🎯 confidence: ${e.confidence}</span>
+        ${e.needs_human ? '<span class="chip static warn">👤 needs human review</span>' : ''}
+      </div>
+      ${e.input_tokens ? `<div class="muted small">${e.input_tokens} input / ${e.output_tokens} output tokens</div>` : ''}`, e.ms),
+    priority: e => {
+      const cell = pipeline.querySelector(`#mini-matrix td[data-cell="${e.impact}-${e.urgency}"]`);
+      pipeline.querySelectorAll('#mini-matrix td').forEach(td => td.classList.add('dim'));
+      cell.classList.remove('dim'); cell.classList.add('hit', e.priority);
+      complete('priority');
+    },
+    sla: e => {
+      const respDue = new Date(e.response_due_at), resDue = new Date(e.resolve_due_at);
+      complete('sla', `${pri(e.priority)} first response in <strong class="cd" data-due="${respDue.toISOString()}"></strong>,
+        resolution in <strong class="cd" data-due="${resDue.toISOString()}"></strong>`, e.ms);
+      const tick = () => pipeline.querySelectorAll('.cd').forEach(el => el.textContent = fmtLeft(new Date(el.dataset.due) - Date.now()));
+      tick(); countdownTimer = setInterval(tick, 1000);
+    },
+    notify: e => complete('notify', e.sent
+      ? `📣 Alert sent to the on-call channel for ${pri(e.priority)}`
+      : `<span class="muted">Not sent: ${esc(e.reason)}</span>`),
+    done: e => {
+      complete('done', `<pre class="reply">${esc(e.suggested_reply)}</pre>
+        <a class="button" href="/tickets/${e.ticket_id}">Open ticket #${e.ticket_id} as an agent →</a>`);
+      document.getElementById('total-time').textContent = `total ${((performance.now() - startedAt) / 1000).toFixed(1)} s`;
+      pipeline.classList.remove('running');
+    },
+  };
+
+  // Steps that finish in a few milliseconds are shown one after another, so the eye can follow them.
+  // Timings displayed are the real server timings.
+  const queue = []; let draining = false;
+  function enqueue(e) { queue.push(e); if (!draining) drain(); }
+  async function drain() {
+    draining = true;
+    while (queue.length) {
+      const e = queue.shift();
+      (render[e.step] || (() => {}))(e);
+      if (e.step !== 'triage_started') await new Promise(r => setTimeout(r, 450));
+    }
+    draining = false;
+  }
+
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const btn = form.querySelector('button[type=submit]');
+    const err = document.getElementById('form-error');
+    err.hidden = true; btn.disabled = true; btn.textContent = 'Processing…';
+    reset(); activate('received'); startedAt = performance.now();
+    pipeline.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    try {
+      const res = await fetch('/api/tickets/stream', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error((body.detail || []).map(d => `${d.loc.at(-1)}: ${d.msg}`).join('; ') || res.statusText);
+      }
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (line) enqueue(JSON.parse(line));
+        }
+      }
+    } catch (e) {
+      err.textContent = 'Could not submit: ' + e.message; err.hidden = false;
+      pipeline.classList.remove('running'); reset(); pipeline.classList.remove('running');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Submit ticket';
+    }
   });
-  document.getElementById('portal-form').addEventListener('submit', function (e) {
-    var btn = e.target.querySelector('button[type=submit]');
-    btn.disabled = true; btn.textContent = 'Triaging…';
-  });
+})();
 </script>
 {% endblock %}

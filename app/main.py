@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, EmailStr, Field
@@ -50,6 +50,7 @@ templates.env.globals.update(
     categories=list(CATEGORIES),
     statuses=STATUSES,
     levels=("high", "medium", "low"),
+    matrix=PRIORITY_MATRIX,
     llm_enabled=settings.llm_enabled,
     model_name=settings.claude_model,
 )
@@ -57,9 +58,26 @@ templates.env.globals.update(
 
 # ------------------------------------------------------------------ pages
 
-@app.get("/", include_in_schema=False)
-def home():
-    return RedirectResponse("/tickets", status_code=303)
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def home(request: Request):
+    with pool.connection() as conn:
+        stats = repo.dashboard_stats(conn)
+        totals = conn.execute(
+            """
+            SELECT count(*) AS tickets,
+                   count(DISTINCT category) AS categories,
+                   (SELECT count(*) FROM kb_articles) AS articles
+            FROM tickets WHERE created_at > now() - interval '30 days'
+            """
+        ).fetchone()
+    eval_file = BASE / "eval_summary.json"
+    evaluation = json.loads(eval_file.read_text(encoding="utf-8")) if eval_file.exists() else None
+    return templates.TemplateResponse(request, "home.html", {"s": stats, "totals": totals, "ev": evaluation})
+
+
+@app.get("/board", response_class=HTMLResponse, include_in_schema=False)
+def board(request: Request):
+    return templates.TemplateResponse(request, "board.html", {})
 
 
 @app.get("/portal", response_class=HTMLResponse, include_in_schema=False)
@@ -188,6 +206,24 @@ def api_create_ticket(body: TicketIn):
         subject=body.subject, description=body.description, channel=body.channel,
     )
     return api_get_ticket(ticket_id)
+
+
+@app.post("/api/tickets/stream", tags=["tickets"])
+def api_create_ticket_stream(body: TicketIn):
+    """Same pipeline as POST /api/tickets, streamed as NDJSON: one JSON event per step."""
+    events = service.ticket_pipeline(
+        requester_name=body.requester_name, requester_email=str(body.requester_email),
+        subject=body.subject, description=body.description, channel=body.channel,
+    )
+    lines = (json.dumps(e, default=_json_default, ensure_ascii=False) + "\n" for e in events)
+    return StreamingResponse(lines, media_type="application/x-ndjson")
+
+
+@app.get("/api/board", tags=["sla"])
+def api_board():
+    """Open tickets with SLA windows, polled by the wallboard."""
+    with pool.connection() as conn:
+        return {"tickets": repo.open_tickets_board(conn)}
 
 
 @app.get("/api/tickets", tags=["tickets"])
