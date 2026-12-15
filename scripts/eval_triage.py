@@ -9,6 +9,9 @@ to stdout and the details to eval_results.csv.
 
 import argparse
 import csv
+import json
+from datetime import date
+from pathlib import Path
 
 import psycopg
 from psycopg.rows import dict_row
@@ -51,6 +54,21 @@ def main() -> None:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
+
+    # Summary shown on the overview page (app/eval_summary.json is committed with the code).
+    summary = {"date": date.today().isoformat(), "tickets": len(TEMPLATES), "engines": {}}
+    for name in engines:
+        rs = [r for r in rows if r["engine"] == name]
+        n = len(rs)
+        summary["engines"][name] = {
+            "model": settings.claude_model if name == "claude" else "rules-v1",
+            "category_pct": round(100 * sum(r["category"] == r["expected_category"] for r in rs) / n),
+            "priority_pct": round(100 * sum(r["priority"] == r["expected_priority"] for r in rs) / n),
+            "avg_latency_ms": round(sum(r["latency_ms"] for r in rs) / n),
+        }
+    if args.llm:  # only a full comparison replaces the published numbers
+        out = Path(__file__).resolve().parent.parent / "app" / "eval_summary.json"
+        out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
     print(f"Labelled tickets: {len(TEMPLATES)}\n")
     print("| Engine | Category correct | Priority exact | Priority within 1 level | Avg latency |")

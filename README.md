@@ -4,7 +4,10 @@ A small IT service desk with AI-assisted triage, SLA tracking and n8n alerts.
 Personal portfolio project: built to practise the day-to-day work of a first-line
 support / application support team, with synthetic demo data.
 
-![Ticket queue](docs/screenshots/queue.png)
+![Live triage pipeline](docs/screenshots/pipeline.gif)
+
+*A real phishing report processed end to end in about 6 seconds: knowledge-base search, Claude analysis,
+priority matrix, SLA clock and a Telegram alert. Each step is streamed from the server as it happens.*
 
 ## What it does
 
@@ -20,8 +23,10 @@ support / application support team, with synthetic demo data.
 6. **Monitoring.** An n8n workflow checks `/api/sla/at-risk` every 10 minutes and posts a Telegram alert
    before an SLA is breached; another one alerts instantly on new P1/P2 tickets.
 
-| Ticket view | Dashboard |
+| Overview | SLA wallboard (live timers) |
 |---|---|
+| ![Overview](docs/screenshots/overview.png) | ![SLA wallboard](docs/screenshots/board.png) |
+| **Agent view** | **Dashboard** |
 | ![Ticket](docs/screenshots/ticket.png) | ![Dashboard](docs/screenshots/dashboard.png) |
 
 ## Architecture
@@ -119,6 +124,8 @@ TEST_DATABASE_URL=postgresql://helpdesk:helpdesk@localhost:5433/helpdesk_test py
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/tickets` | Create a ticket; it is triaged synchronously |
+| `POST` | `/api/tickets/stream` | Same pipeline, streamed as NDJSON (one event per step); powers the live view |
+| `GET` | `/api/board` | Open tickets with SLA windows (wallboard) |
 | `GET` | `/api/tickets?status=&priority=&sla=` | List tickets with their SLA state |
 | `GET` | `/api/tickets/{id}` | Ticket and its latest triage |
 | `GET` | `/api/sla/at-risk` | Open tickets that are at risk or breached (used by n8n) |

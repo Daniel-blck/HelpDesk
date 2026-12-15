@@ -119,7 +119,8 @@ def seed_tickets(conn, count: int, rng: random.Random, live: int = 10) -> list[i
             continue
         if response_at < now:
             repo.record_reply(conn, tid, agent, "Hello, we are looking into it. — IT Service Desk", at=response_at)
-            if resolved_at < now and rng.random() < 0.97:
+            # History is fully worked off; only the "live" batch above is still open.
+            if resolved_at < now:
                 repo.set_status(conn, tid, "resolved", agent, at=resolved_at)
                 close_at = resolved_at + timedelta(days=2)
                 if close_at < now:
