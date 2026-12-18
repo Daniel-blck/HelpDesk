@@ -16,11 +16,16 @@ priority matrix, SLA clock and a Telegram alert. Each step is streamed from the 
 2. **Knowledge-base search.** PostgreSQL full-text search finds the most relevant help articles.
 3. **Triage.** Claude returns a structured result: category, impact, urgency, a one-line summary and a
    draft reply in the requester's language. Without an API key, a transparent keyword engine does the same job.
-4. **Priority and SLA.** Priority is *not* picked by the AI. It is calculated from impact × urgency with an
+4. **Cluster check.** Impact is hard to read from one ticket: "nothing works" from one person looks the same
+   as the first of thirty tickets from one office. Before the priority is set, the app looks for open tickets
+   with the same symptom (same category, shared words, same site) opened in the last 60 minutes. From 3 such
+   tickets a rule raises impact to *high* for all of them, links them under the oldest one as the parent
+   incident and flags them for a human.
+5. **Priority and SLA.** Priority is *not* picked by the AI. It is calculated from impact × urgency with an
    ITIL-style matrix, and the response / resolution deadlines come from an `sla_policies` table.
-5. **Human in the loop.** An agent confirms or corrects the triage and edits the reply before sending it.
+6. **Human in the loop.** An agent confirms or corrects the triage and edits the reply before sending it.
    Every decision is stored, so the dashboard can show how often the automatic triage was right.
-6. **Monitoring.** An n8n workflow checks `/api/sla/at-risk` every 10 minutes and posts a Telegram alert
+7. **Monitoring.** An n8n workflow checks `/api/sla/at-risk` every 10 minutes and posts a Telegram alert
    before an SLA is breached; another one alerts instantly on new P1/P2 tickets.
 
 | Overview | SLA wallboard (live timers) |
@@ -57,6 +62,12 @@ flowchart LR
 
 - **AI suggests, rules decide, humans approve.** The model only estimates impact and urgency; the priority
   matrix and SLA policy are deterministic and easy to audit. Replies are never sent automatically.
+- **Clusters are a rule too.** The cluster check is SQL plus a fixed threshold, not a model call, so
+  "why did this become P1?" has a checkable answer ("3 open printer tickets from Kraków in 60 minutes").
+  The window is short on purpose: it is meant to catch an outage that is happening *now*. Over a whole day,
+  three printer tickets in a large office are normal background noise. Recurring problems over weeks belong
+  to problem management, not to the priority of today's ticket. Threshold and window are configurable
+  (`CLUSTER_THRESHOLD`, `CLUSTER_WINDOW_MINUTES`); a human decision is never overridden.
 - **Untrusted input.** Ticket text goes to the model wrapped in tags, and the system prompt treats it as data.
   Even a successful prompt injection can only change suggested fields that a human reviews. Article IDs
   returned by the model are filtered against the ones it was given.
@@ -123,7 +134,7 @@ TEST_DATABASE_URL=postgresql://helpdesk:helpdesk@localhost:5433/helpdesk_test py
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/tickets` | Create a ticket; it is triaged synchronously |
+| `POST` | `/api/tickets` | Create a ticket (optional `site`); it is triaged synchronously |
 | `POST` | `/api/tickets/stream` | Same pipeline, streamed as NDJSON (one event per step); powers the live view |
 | `GET` | `/api/board` | Open tickets with SLA windows (wallboard) |
 | `GET` | `/api/tickets?status=&priority=&sla=` | List tickets with their SLA state |
@@ -141,6 +152,7 @@ app/
   domain.py        categories, priority matrix
   triage/llm.py    Claude triage (structured output)
   triage/rules.py  keyword fallback
+  triage/cluster.py  cluster rule (same symptom in the open queue raises impact)
 db/schema.sql      tables, indexes, reporting views
 kb/                knowledge-base articles (Markdown)
 n8n/               importable n8n workflows
@@ -157,6 +169,8 @@ tests/
 
 ## Roadmap
 
+- [x] Cluster check: same symptom in the open queue raises impact
+- [ ] Compare the cluster count with the normal rate per category and site, instead of a fixed threshold
 - [ ] Calibrate impact estimation (held-out evaluation set)
 - [ ] E-mail to ticket through n8n (IMAP trigger → `POST /api/tickets`)
 - [ ] Business-hours SLA calendar and pause on *pending*

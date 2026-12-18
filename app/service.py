@@ -15,7 +15,9 @@ import httpx
 from . import repo
 from .config import settings
 from .db import pool
-from .triage import triage_ticket
+from .domain import priority_for
+from .triage import TriageResult, triage_ticket
+from .triage.cluster import apply_cluster
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +27,7 @@ def _ms(started: float) -> int:
 
 
 def ticket_pipeline(*, requester_name: str, requester_email: str, subject: str,
-                    description: str, channel: str = "web") -> Iterator[dict]:
+                    description: str, channel: str = "web", site: str | None = None) -> Iterator[dict]:
     # 1. Save the ticket first: even if triage fails, the request is never lost.
     t0 = time.perf_counter()
     with pool.connection() as conn:
@@ -36,8 +38,9 @@ def ticket_pipeline(*, requester_name: str, requester_email: str, subject: str,
             subject=subject,
             description=description,
             channel=channel,
+            site=site,
         )
-    yield {"step": "received", "ms": _ms(t0), "ticket_id": ticket_id, "channel": channel}
+    yield {"step": "received", "ms": _ms(t0), "ticket_id": ticket_id, "channel": channel, "site": site}
 
     # 2. Knowledge-base search (PostgreSQL full-text search).
     t0 = time.perf_counter()
@@ -60,17 +63,24 @@ def ticket_pipeline(*, requester_name: str, requester_email: str, subject: str,
            "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
            "error": result.error}
 
-    # 4. Priority (deterministic matrix) and SLA due dates (policy table).
+    # 4. Cluster check: is this one of several open tickets with the same symptom?
+    #    Then 5. priority (deterministic matrix) and SLA due dates (policy table).
     t0 = time.perf_counter()
     with pool.connection() as conn:
+        result, cluster = check_cluster(conn, ticket_id, result)
         repo.save_triage(conn, ticket_id, result)
+        if cluster["is_cluster"]:
+            cluster["parent_ticket_id"] = repo.link_cluster(conn, [ticket_id, *result.cluster_ticket_ids])
+            cluster["escalated_ticket_ids"] = escalate_cluster(conn, result.cluster_ticket_ids, ticket_id)
         ticket = repo.get_ticket(conn, ticket_id)
+    yield {"step": "cluster", "ms": _ms(t0), **cluster}
+    t0 = time.perf_counter()
     yield {"step": "priority", "impact": result.impact, "urgency": result.urgency, "priority": result.priority}
     yield {"step": "sla", "ms": _ms(t0), "priority": result.priority,
            "created_at": ticket["created_at"], "response_due_at": ticket["response_due_at"],
            "resolve_due_at": ticket["resolve_due_at"]}
 
-    # 5. Alert the team for P1/P2.
+    # 6. Alert the team for P1/P2.
     sent, reason = False, "only P1/P2 tickets trigger an alert"
     if result.priority in ("P1", "P2"):
         reason = None
@@ -81,6 +91,8 @@ def ticket_pipeline(*, requester_name: str, requester_email: str, subject: str,
             "category": result.category,
             "summary": result.summary,
             "needs_human": result.needs_human,
+            "cluster_size": cluster["size"] if cluster["is_cluster"] else None,
+            "site": site,
         })
         if not sent:
             reason = "n8n webhook not configured or unreachable"
@@ -88,6 +100,52 @@ def ticket_pipeline(*, requester_name: str, requester_email: str, subject: str,
 
     yield {"step": "done", "ticket_id": ticket_id, "suggested_reply": result.suggested_reply,
            "triage": {k: v for k, v in asdict(result).items() if k != "suggested_reply"}}
+
+
+def check_cluster(conn, ticket_id: int, result: TriageResult) -> tuple[TriageResult, dict]:
+    """Look for open tickets with the same symptom and apply the cluster rule."""
+    rows = repo.find_cluster_candidates(conn, ticket_id, result.category, settings.cluster_window_minutes)
+    impact_before = result.impact
+    result, raised = apply_cluster(result, [r["id"] for r in rows], settings.cluster_threshold)
+    size = len(rows) + 1
+    return result, {
+        "is_cluster": size >= settings.cluster_threshold,
+        "size": size,
+        "threshold": settings.cluster_threshold,
+        "window_minutes": settings.cluster_window_minutes,
+        "related": [{"id": r["id"], "subject": r["subject"], "site": r["site"]} for r in rows],
+        "impact_before": impact_before,
+        "impact_after": result.impact,
+        "raised": raised,
+        "parent_ticket_id": None,
+        "escalated_ticket_ids": [],
+    }
+
+
+def escalate_cluster(conn, member_ids: list[int], trigger_id: int) -> list[int]:
+    """Raise impact on earlier tickets of a cluster too: the first "nothing works" was part of it.
+
+    A human decision is never overridden; the rule only adds a new automatic
+    decision to tickets that are still on their automatic triage.
+    """
+    escalated = []
+    cluster_ids = sorted({trigger_id, *member_ids})
+    for member_id in member_ids:
+        latest = repo.latest_triage(conn, member_id)
+        if not latest or latest["source"] == "human" or latest["impact"] == "high":
+            continue
+        repo.save_triage(conn, member_id, TriageResult(
+            source="rules", category=latest["category"], impact="high", urgency=latest["urgency"],
+            priority=priority_for("high", latest["urgency"]), confidence=latest["confidence"],
+            needs_human=True, summary=latest["summary"] or "", suggested_reply=latest["suggested_reply"] or "",
+            kb_article_ids=latest["kb_article_ids"] or [],
+            cluster_ticket_ids=[i for i in cluster_ids if i != member_id], model="cluster-rule",
+        ))
+        repo.add_event(conn, member_id, "note", "cluster-rule",
+                       {"text": f"Impact raised to high: ticket #{trigger_id} has the same symptom "
+                                f"({len(cluster_ids)} open tickets)."})
+        escalated.append(member_id)
+    return escalated
 
 
 def create_and_triage_ticket(**kwargs) -> int:

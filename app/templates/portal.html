@@ -19,6 +19,8 @@
         <label>Your name <input name="requester_name" required minlength="2" maxlength="100" placeholder="Anna Nowak"></label>
         <label>Work e-mail <input name="requester_email" type="email" required placeholder="anna.nowak@example.com"></label>
       </div>
+      <label>Office / site <span class="muted small">(optional, helps spot outages that hit one location)</span>
+        <input name="site" maxlength="100" placeholder="Kraków, floor 2"></label>
       <label>Subject <input name="subject" required minlength="3" maxlength="200" placeholder="VPN disconnects every few minutes"></label>
       <label>What happened?
         <textarea name="description" required minlength="5" maxlength="5000" rows="7"
@@ -61,6 +63,10 @@
         <div class="dot"></div>
         <div class="body"><div class="title">AI analysis <span class="tag" id="engine-tag">{{ 'Claude' if llm_enabled else 'rule engine' }}</span> <span class="ms"></span></div><div class="detail"></div></div>
       </li>
+      <li class="step" data-step="cluster">
+        <div class="dot"></div>
+        <div class="body"><div class="title">Cluster check <span class="tag">same symptom in the open queue</span> <span class="ms"></span></div><div class="detail"></div></div>
+      </li>
       <li class="step" data-step="priority">
         <div class="dot"></div>
         <div class="body"><div class="title">Priority matrix <span class="tag">deterministic, not AI</span></div>
@@ -98,7 +104,7 @@
 (function () {
   const form = document.getElementById('portal-form');
   const pipeline = document.getElementById('pipeline');
-  const order = ['received', 'kb', 'triage', 'priority', 'sla', 'notify', 'done'];
+  const order = ['received', 'kb', 'triage', 'cluster', 'priority', 'sla', 'notify', 'done'];
   const step = name => pipeline.querySelector(`.step[data-step="${name}"]`);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const pri = p => `<span class="pri ${p}">${p}</span>`;
@@ -163,6 +169,12 @@
         ${e.needs_human ? '<span class="chip static warn">👤 needs human review</span>' : ''}
       </div>
       ${e.input_tokens ? `<div class="muted small">${e.input_tokens} input / ${e.output_tokens} output tokens</div>` : ''}`, e.ms),
+    cluster: e => complete('cluster', e.is_cluster
+      ? `<div class="notice warn small">🔗 ${e.size} open tickets with the same symptom in the last ${e.window_minutes} min
+          (threshold ${e.threshold}).${e.raised ? ` Impact raised <strong>${e.impact_before} → high</strong>.` : ''}
+          ${e.parent_ticket_id ? `Linked under parent <a href="/tickets/${e.parent_ticket_id}">#${e.parent_ticket_id}</a>.` : ''}
+          ${e.escalated_ticket_ids.length ? `Also raised: ${e.escalated_ticket_ids.map(i => `<a href="/tickets/${i}">#${i}</a>`).join(', ')}.` : ''}</div>`
+      : `<span class="muted">${e.related.length ? `${e.related.length} similar open ticket(s), below the threshold of ${e.threshold}` : 'No similar open tickets'} · impact stays ${e.impact_after}</span>`, e.ms),
     priority: e => {
       const cell = pipeline.querySelector(`#mini-matrix td[data-cell="${e.impact}-${e.urgency}"]`);
       pipeline.querySelectorAll('#mini-matrix td').forEach(td => td.classList.add('dim'));

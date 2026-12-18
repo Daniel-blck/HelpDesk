@@ -66,15 +66,16 @@ def insert_ticket(
     subject: str,
     description: str,
     channel: str = "web",
+    site: str | None = None,
     created_at=None,
 ) -> int:
     row = conn.execute(
         """
-        INSERT INTO tickets (requester_name, requester_email, subject, description, channel, created_at)
-        VALUES (%s, %s, %s, %s, %s, coalesce(%s, now()))
+        INSERT INTO tickets (requester_name, requester_email, subject, description, channel, site, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, coalesce(%s, now()))
         RETURNING id
         """,
-        (requester_name, requester_email, subject, description, channel, created_at),
+        (requester_name, requester_email, subject, description, channel, site or None, created_at),
     ).fetchone()
     ticket_id = row["id"]
     add_event(conn, ticket_id, "created", requester_email, {"channel": channel}, at=created_at)
@@ -87,12 +88,12 @@ def save_triage(conn: Conn, ticket_id: int, t: TriageResult, at=None) -> None:
         """
         INSERT INTO ticket_triage
             (ticket_id, source, category, impact, urgency, priority, confidence, needs_human,
-             summary, suggested_reply, kb_article_ids, model, input_tokens, output_tokens,
-             latency_ms, error, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, coalesce(%s, now()))
+             summary, suggested_reply, kb_article_ids, cluster_ticket_ids, model, input_tokens,
+             output_tokens, latency_ms, error, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, coalesce(%s, now()))
         """,
         (ticket_id, t.source, t.category, t.impact, t.urgency, t.priority, t.confidence,
-         t.needs_human, t.summary, t.suggested_reply, t.kb_article_ids, t.model,
+         t.needs_human, t.summary, t.suggested_reply, t.kb_article_ids, t.cluster_ticket_ids, t.model,
          t.input_tokens, t.output_tokens, t.latency_ms, t.error, at),
     )
     # Due dates are always counted from ticket creation, using the SLA policy table.
@@ -110,6 +111,78 @@ def save_triage(conn: Conn, ticket_id: int, t: TriageResult, at=None) -> None:
     )
     add_event(conn, ticket_id, "triaged", t.source,
               {"category": t.category, "priority": t.priority, "model": t.model}, at=at)
+
+
+# ---------------------------------------------------------------- clusters
+
+def find_cluster_candidates(conn: Conn, ticket_id: int, category: str, window_minutes: int,
+                            min_shared_words: int = 2) -> list[dict[str, Any]]:
+    """Open tickets that look like the same problem as `ticket_id`.
+
+    Same problem = same category, opened within `window_minutes` before this
+    ticket, at least `min_shared_words` words in common (English stemming,
+    stop words removed) and the same site when both tickets name one.
+    """
+    return conn.execute(
+        """
+        WITH me AS (
+            SELECT id, site, created_at,
+                   array(SELECT DISTINCT lexeme
+                         FROM unnest(to_tsvector('english', subject || ' ' || description))
+                         WHERE length(lexeme) >= 3) AS words
+            FROM tickets WHERE id = %(id)s
+        )
+        SELECT t.id, t.subject, t.site, t.created_at, t.priority, t.parent_ticket_id, shared.n AS shared_words
+        FROM tickets t
+        CROSS JOIN me
+        CROSS JOIN LATERAL (
+            SELECT count(DISTINCT u.lexeme) AS n
+            FROM unnest(to_tsvector('english', t.subject || ' ' || t.description)) u
+            WHERE u.lexeme = ANY (me.words)
+        ) shared
+        WHERE t.id <> me.id
+          AND t.status IN ('new', 'open', 'pending')
+          AND t.category = %(category)s
+          AND t.created_at BETWEEN me.created_at - make_interval(mins => %(window)s) AND me.created_at
+          AND (me.site IS NULL OR t.site IS NULL OR lower(t.site) = lower(me.site))
+          AND shared.n >= %(min_shared)s
+        ORDER BY t.created_at
+        """,
+        {"id": ticket_id, "category": category, "window": window_minutes, "min_shared": min_shared_words},
+    ).fetchall()
+
+
+def link_cluster(conn: Conn, ticket_ids: list[int]) -> int:
+    """Point every ticket of a cluster at its oldest ticket (the parent incident)."""
+    parent = conn.execute(
+        """
+        SELECT coalesce(min(parent_ticket_id), min(id)) AS parent
+        FROM tickets WHERE id = ANY(%s)
+        """,
+        (ticket_ids,),
+    ).fetchone()["parent"]
+    conn.execute(
+        """
+        UPDATE tickets SET parent_ticket_id = %s
+        WHERE id = ANY(%s) AND id <> %s AND parent_ticket_id IS NULL
+        """,
+        (parent, ticket_ids, parent),
+    )
+    return parent
+
+
+def cluster_members(conn: Conn, ticket_id: int) -> list[dict[str, Any]]:
+    """Tickets in the same cluster as `ticket_id` (parent and siblings), without the ticket itself."""
+    return conn.execute(
+        """
+        WITH root AS (SELECT coalesce(parent_ticket_id, id) AS id FROM tickets WHERE id = %(id)s)
+        SELECT t.id, t.subject, t.site, t.status, t.priority, t.created_at, t.requester_name
+        FROM tickets t, root
+        WHERE (t.id = root.id OR t.parent_ticket_id = root.id) AND t.id <> %(id)s
+        ORDER BY t.created_at
+        """,
+        {"id": ticket_id},
+    ).fetchall()
 
 
 def add_event(conn: Conn, ticket_id: int, event_type: str, actor: str,

@@ -13,6 +13,10 @@ class Settings:
     llm_enabled: bool
     # Optional n8n webhook that receives new P1/P2 tickets.
     n8n_webhook_url: str | None
+    # Cluster check: this many open tickets with the same symptom (the new one
+    # included), opened within the window, raise impact to high.
+    cluster_threshold: int = 3
+    cluster_window_minutes: int = 60
 
 
 def load_settings() -> Settings:
@@ -25,6 +29,8 @@ def load_settings() -> Settings:
         claude_model=os.getenv("CLAUDE_MODEL", "claude-opus-5-5"),
         llm_enabled=api_key is not None and os.getenv("LLM_TRIAGE", "on").lower() != "off",
         n8n_webhook_url=os.getenv("N8N_WEBHOOK_URL") or None,
+        cluster_threshold=int(os.getenv("CLUSTER_THRESHOLD", "3")),
+        cluster_window_minutes=int(os.getenv("CLUSTER_WINDOW_MINUTES", "60")),
     )
 
 

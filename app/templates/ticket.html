@@ -14,10 +14,23 @@
 <div class="columns">
   <div>
     <section class="card">
-      <div class="muted small">{{ t.requester_name }} &lt;{{ t.requester_email }}&gt; · via {{ t.channel }} ·
+      <div class="muted small">{{ t.requester_name }} &lt;{{ t.requester_email }}&gt; · via {{ t.channel }}{% if t.site %} · 📍 {{ t.site }}{% endif %} ·
         {{ t.created_at.strftime('%d %b %Y %H:%M') }}</div>
       <p class="description">{{ t.description }}</p>
     </section>
+
+    {% if cluster %}
+    <section class="card">
+      <h2>🔗 Same symptom: {{ cluster|length + 1 }} tickets</h2>
+      <p class="muted small">Linked by the cluster check (same category, shared words, same site, opened close together).
+        {% if t.parent_ticket_id %}Parent incident: <a href="/tickets/{{ t.parent_ticket_id }}">#{{ t.parent_ticket_id }}</a>.{% else %}This ticket is the parent incident.{% endif %}</p>
+      <ul>
+        {% for c in cluster %}<li><a href="/tickets/{{ c.id }}">#{{ c.id }}</a> {{ c.subject }}
+          <span class="muted small">{{ c.requester_name }}{% if c.site %} · {{ c.site }}{% endif %} · {{ c.created_at.strftime('%H:%M') }} · {{ c.status }}</span>
+          {% if c.priority %}<span class="pri {{ c.priority }}">{{ c.priority }}</span>{% endif %}</li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
 
     {% if auto %}
     <section class="card ai">
@@ -33,6 +46,10 @@
         <dt>Confidence</dt><dd>{{ auto.confidence }}</dd>
         <dt>Needs human</dt><dd>{{ 'yes' if auto.needs_human else 'no' }}</dd>
       </dl>
+      {% if triage and triage.model == 'cluster-rule' %}
+      <div class="notice warn small">Impact later raised to <strong>high</strong> by the cluster rule →
+        <span class="pri {{ triage.priority }}">{{ triage.priority }}</span></div>
+      {% endif %}
       {% if articles %}
       <h3>Knowledge base</h3>
       <ul class="kb">
@@ -98,6 +115,7 @@
           <strong>{{ e.event_type.replace('_',' ') }}</strong> · {{ e.actor }}
           {% if e.payload.priority %}<span class="pri {{ e.payload.priority }}">{{ e.payload.priority }}</span>{% endif %}
           {% if e.payload.status %}→ {{ e.payload.status }}{% endif %}
+          {% if e.payload.text %}<div class="small">{{ e.payload.text }}</div>{% endif %}
         </li>
         {% endfor %}
       </ol>

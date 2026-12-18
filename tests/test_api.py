@@ -111,11 +111,12 @@ def test_stream_pipeline_emits_every_step_in_order(client):
     assert r.headers["content-type"].startswith("application/x-ndjson")
     events = [json.loads(line) for line in r.text.splitlines() if line]
     steps = [e["step"] for e in events]
-    assert steps == ["received", "kb", "triage_started", "triage", "priority", "sla", "notify", "done"]
+    assert steps == ["received", "kb", "triage_started", "triage", "cluster", "priority", "sla", "notify", "done"]
     done = events[-1]
     assert done["suggested_reply"]
+    assert events[4]["is_cluster"] is False
     ticket = client.get(f"/api/tickets/{done['ticket_id']}").json()["ticket"]
-    assert ticket["priority"] == events[4]["priority"]
+    assert ticket["priority"] == events[5]["priority"]
 
 
 def test_board_and_home(client):
@@ -124,3 +125,54 @@ def test_board_and_home(client):
     assert len(board) == 1 and board[0]["priority"] == "P1"
     assert client.get("/").status_code == 200
     assert client.get("/board").status_code == 200
+
+
+def _printer_ticket(client, name, site="Kraków office", subject="Printer shows an error"):
+    r = client.post("/api/tickets", json={
+        "requester_name": name, "requester_email": f"{name.split()[0].lower()}@example.com",
+        "subject": subject, "description": "The printer on floor 2 shows an error and does not print.",
+        "site": site,
+    })
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_cluster_of_three_raises_impact_for_every_ticket(client):
+    first = _printer_ticket(client, "Anna Nowak")
+    second = _printer_ticket(client, "Jan Kowalski")
+    assert first["triage"]["impact"] == "medium" and second["triage"]["impact"] == "medium"
+    assert second["triage"]["cluster_ticket_ids"] == [first["ticket"]["id"]]   # 2 < threshold 3
+
+    third = _printer_ticket(client, "Ola Wiśniewska")
+    assert third["triage"]["impact"] == "high"
+    assert third["triage"]["needs_human"] is True
+    assert third["ticket"]["parent_ticket_id"] == first["ticket"]["id"]
+    assert len(third["cluster"]) == 2
+
+    # The earlier tickets were part of the same outage: the rule raises them too.
+    for earlier in (first, second):
+        body = client.get(f"/api/tickets/{earlier['ticket']['id']}").json()
+        assert body["triage"]["impact"] == "high"
+        assert body["triage"]["model"] == "cluster-rule"
+        assert body["ticket"]["priority"] == third["ticket"]["priority"]
+    assert client.get(f"/tickets/{first['ticket']['id']}").status_code == 200
+
+
+def test_other_site_or_other_symptom_is_not_a_cluster(client):
+    _printer_ticket(client, "Anna Nowak", site="Kraków office")
+    _printer_ticket(client, "Jan Kowalski", site="Warsaw office")
+    vpn = new_ticket(client, subject="VPN keeps disconnecting", description="My VPN drops every few minutes.")
+    third = _printer_ticket(client, "Ola Wiśniewska", site="Gdańsk office")
+    assert third["triage"]["impact"] == "medium"
+    assert third["triage"]["cluster_ticket_ids"] == []
+    assert vpn["triage"]["cluster_ticket_ids"] == []
+
+
+def test_human_decision_is_not_overridden_by_cluster(client):
+    first = _printer_ticket(client, "Anna Nowak")
+    tid = first["ticket"]["id"]
+    client.post(f"/tickets/{tid}/review", data={"category": "Printing", "impact": "low", "urgency": "low"})
+    _printer_ticket(client, "Jan Kowalski")
+    _printer_ticket(client, "Ola Wiśniewska")
+    body = client.get(f"/api/tickets/{tid}").json()
+    assert (body["triage"]["source"], body["triage"]["impact"]) == ("human", "low")

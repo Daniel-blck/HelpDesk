@@ -12,7 +12,7 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from . import repo, service
 from .config import settings
@@ -92,10 +92,11 @@ def portal_submit(
     requester_email: Annotated[EmailStr, Form()],
     subject: Annotated[str, Form(min_length=3, max_length=200)],
     description: Annotated[str, Form(min_length=5, max_length=5000)],
+    site: Annotated[str, Form(max_length=100)] = "",
 ):
     ticket_id = service.create_and_triage_ticket(
         requester_name=requester_name, requester_email=str(requester_email),
-        subject=subject, description=description, channel="web",
+        subject=subject, description=description, channel="web", site=site.strip() or None,
     )
     return templates.TemplateResponse(request, "portal.html", {"created": ticket_id})
 
@@ -122,8 +123,10 @@ def ticket_page(request: Request, ticket_id: int):
         auto = repo.first_auto_triage(conn, ticket_id)
         articles = repo.get_kb_articles(conn, (auto or {}).get("kb_article_ids") or [])
         events = repo.ticket_events(conn, ticket_id)
+        cluster = repo.cluster_members(conn, ticket_id)
     return templates.TemplateResponse(request, "ticket.html", {
         "t": ticket, "triage": triage, "auto": auto, "articles": articles, "events": events,
+        "cluster": cluster,
     })
 
 
@@ -173,7 +176,10 @@ def ticket_retriage(ticket_id: int):
         kb = repo.search_kb(conn, f"{t['subject']} {t['description']}")
     result = triage_ticket(t["subject"], t["description"], kb)
     with pool.connection() as conn:
+        result, cluster = service.check_cluster(conn, ticket_id, result)
         repo.save_triage(conn, ticket_id, result)
+        if cluster["is_cluster"]:
+            repo.link_cluster(conn, [ticket_id, *result.cluster_ticket_ids])
     return RedirectResponse(f"/tickets/{ticket_id}", status_code=303)
 
 
@@ -197,13 +203,20 @@ class TicketIn(BaseModel):
     subject: str = Field(min_length=3, max_length=200)
     description: str = Field(min_length=5, max_length=5000)
     channel: str = Field(default="web", pattern="^(web|email|telegram|phone)$")
+    site: str | None = Field(default=None, min_length=2, max_length=100)
+
+    @field_validator("site", mode="before")
+    @classmethod
+    def blank_site_is_none(cls, v):
+        # The portal form always sends the field, often empty.
+        return (v.strip() or None) if isinstance(v, str) else v
 
 
 @app.post("/api/tickets", status_code=201, tags=["tickets"])
 def api_create_ticket(body: TicketIn):
     ticket_id = service.create_and_triage_ticket(
         requester_name=body.requester_name, requester_email=str(body.requester_email),
-        subject=body.subject, description=body.description, channel=body.channel,
+        subject=body.subject, description=body.description, channel=body.channel, site=body.site,
     )
     return api_get_ticket(ticket_id)
 
@@ -213,7 +226,7 @@ def api_create_ticket_stream(body: TicketIn):
     """Same pipeline as POST /api/tickets, streamed as NDJSON: one JSON event per step."""
     events = service.ticket_pipeline(
         requester_name=body.requester_name, requester_email=str(body.requester_email),
-        subject=body.subject, description=body.description, channel=body.channel,
+        subject=body.subject, description=body.description, channel=body.channel, site=body.site,
     )
     lines = (json.dumps(e, default=_json_default, ensure_ascii=False) + "\n" for e in events)
     return StreamingResponse(lines, media_type="application/x-ndjson")
@@ -239,7 +252,8 @@ def api_get_ticket(ticket_id: int):
     with pool.connection() as conn:
         ticket = _require_ticket(conn, ticket_id)
         triage = repo.latest_triage(conn, ticket_id)
-    return {"ticket": ticket, "triage": triage}
+        cluster = repo.cluster_members(conn, ticket_id)
+    return {"ticket": ticket, "triage": triage, "cluster": cluster}
 
 
 @app.get("/api/sla/at-risk", tags=["sla"])

@@ -26,6 +26,7 @@ class TriageResult:
     summary: str
     suggested_reply: str
     kb_article_ids: list[int] = field(default_factory=list)
+    cluster_ticket_ids: list[int] = field(default_factory=list)
     model: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None

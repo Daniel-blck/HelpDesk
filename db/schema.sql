@@ -54,6 +54,11 @@ CREATE TABLE IF NOT EXISTS tickets (
     status             text NOT NULL DEFAULT 'new'
                        CHECK (status IN ('new', 'open', 'pending', 'resolved', 'closed')),
     assignee           text,
+    -- Office / location of the requester. Optional; used to spot clusters
+    -- ("the first of thirty tickets from one site").
+    site               text CHECK (site IS NULL OR length(site) BETWEEN 2 AND 100),
+    -- Set when the ticket joins a cluster: points at the oldest ticket of it.
+    parent_ticket_id   bigint REFERENCES tickets (id) ON DELETE SET NULL,
     created_at         timestamptz NOT NULL DEFAULT now(),
     first_response_at  timestamptz,
     resolved_at        timestamptz,
@@ -84,6 +89,8 @@ CREATE TABLE IF NOT EXISTS ticket_triage (
     summary          text,
     suggested_reply  text,
     kb_article_ids   integer[] NOT NULL DEFAULT '{}',
+    -- Open tickets with the same symptom found when this decision was made.
+    cluster_ticket_ids bigint[] NOT NULL DEFAULT '{}',
     model            text,
     input_tokens     integer,
     output_tokens    integer,
@@ -91,6 +98,17 @@ CREATE TABLE IF NOT EXISTS ticket_triage (
     error            text,
     created_at       timestamptz NOT NULL DEFAULT now()
 );
+
+-- Databases created before the cluster check: add the new columns in place.
+ALTER TABLE tickets       ADD COLUMN IF NOT EXISTS site text
+    CHECK (site IS NULL OR length(site) BETWEEN 2 AND 100);
+ALTER TABLE tickets       ADD COLUMN IF NOT EXISTS parent_ticket_id bigint
+    REFERENCES tickets (id) ON DELETE SET NULL;
+ALTER TABLE ticket_triage ADD COLUMN IF NOT EXISTS cluster_ticket_ids bigint[] NOT NULL DEFAULT '{}';
+
+-- The cluster check scans recent open tickets of one category.
+CREATE INDEX IF NOT EXISTS tickets_open_category_idx ON tickets (category, created_at)
+    WHERE status IN ('new', 'open', 'pending');
 
 CREATE INDEX IF NOT EXISTS ticket_triage_ticket_idx ON ticket_triage (ticket_id, created_at);
 
