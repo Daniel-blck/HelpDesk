@@ -65,7 +65,7 @@
       </li>
       <li class="step" data-step="cluster">
         <div class="dot"></div>
-        <div class="body"><div class="title">Cluster check <span class="tag">same symptom in the open queue</span> <span class="ms"></span></div><div class="detail"></div></div>
+        <div class="body"><div class="title">Cluster check <span class="tag">same symptom · site spike</span> <span class="ms"></span></div><div class="detail"></div></div>
       </li>
       <li class="step" data-step="priority">
         <div class="dot"></div>
@@ -130,6 +130,14 @@
   }
 
   function activate(name) { const li = step(name); if (li && !li.classList.contains('done')) li.classList.add('active'); }
+  // Site spike check result, shown under the cluster check (null when no site was given).
+  const siteVolume = v => !v ? ''
+    : v.spike
+      ? `<div class="notice warn small">📈 ${esc(v.site)}: ${v.count} tickets in the last ${v.window_minutes} min,
+          usually ${v.baseline} at this hour and weekday. Flagged for a human; impact not changed.</div>`
+      : `<div class="muted small">📍 ${esc(v.site)}: ${v.count} ticket(s) in the last ${v.window_minutes} min,
+          usually ${v.baseline} · no spike</div>`;
+
   function complete(name, html, ms) {
     const li = step(name);
     li.classList.remove('active'); li.classList.add('done');
@@ -169,12 +177,13 @@
         ${e.needs_human ? '<span class="chip static warn">👤 needs human review</span>' : ''}
       </div>
       ${e.input_tokens ? `<div class="muted small">${e.input_tokens} input / ${e.output_tokens} output tokens</div>` : ''}`, e.ms),
-    cluster: e => complete('cluster', e.is_cluster
+    cluster: e => complete('cluster', (e.is_cluster
       ? `<div class="notice warn small">🔗 ${e.size} open tickets with the same symptom in the last ${e.window_minutes} min
           (threshold ${e.threshold}).${e.raised ? ` Impact raised <strong>${e.impact_before} → high</strong>.` : ''}
           ${e.parent_ticket_id ? `Linked under parent <a href="/tickets/${e.parent_ticket_id}">#${e.parent_ticket_id}</a>.` : ''}
           ${e.escalated_ticket_ids.length ? `Also raised: ${e.escalated_ticket_ids.map(i => `<a href="/tickets/${i}">#${i}</a>`).join(', ')}.` : ''}</div>`
-      : `<span class="muted">${e.related.length ? `${e.related.length} similar open ticket(s), below the threshold of ${e.threshold}` : 'No similar open tickets'} · impact stays ${e.impact_after}</span>`, e.ms),
+      : `<span class="muted">${e.related.length ? `${e.related.length} similar open ticket(s), below the threshold of ${e.threshold}` : 'No similar open tickets'} · impact stays ${e.impact_after}</span>`)
+      + siteVolume(e.site_volume), e.ms),
     priority: e => {
       const cell = pipeline.querySelector(`#mini-matrix td[data-cell="${e.impact}-${e.urgency}"]`);
       pipeline.querySelectorAll('#mini-matrix td').forEach(td => td.classList.add('dim'));

@@ -21,6 +21,10 @@ priority matrix, SLA clock and a Telegram alert. Each step is streamed from the 
    with the same symptom (same category, shared words, same site) opened in the last 60 minutes. From 3 such
    tickets a rule raises impact to *high* for all of them, links them under the oldest one as the parent
    incident and flags them for a human.
+   A second, weaker check counts *all* tickets from the same site in that hour, whatever they are about: one
+   network outage can arrive as a printing ticket, an email ticket and "the internet is slow". If the count is
+   far above the usual one for that hour and weekday, the ticket is flagged for a human with the numbers.
+   This check never changes impact: it says something is going on at the site, not what.
 5. **Priority and SLA.** Priority is *not* picked by the AI. It is calculated from impact × urgency with an
    ITIL-style matrix, and the response / resolution deadlines come from an `sla_policies` table.
 6. **Human in the loop.** An agent confirms or corrects the triage and edits the reply before sending it.
@@ -68,6 +72,12 @@ flowchart LR
   three printer tickets in a large office are normal background noise. Recurring problems over weeks belong
   to problem management, not to the priority of today's ticket. Threshold and window are configurable
   (`CLUSTER_THRESHOLD`, `CLUSTER_WINDOW_MINUTES`); a human decision is never overridden.
+- **A site spike asks, it does not decide.** Different symptoms from one site are weaker evidence than one
+  symptom repeated: it can be one outage, or a Monday morning, a password-expiry day or a group of new
+  starters. So the site check only flags a human. Its baseline is the same hour and weekday over the last
+  4 weeks, because a plain daily average would flag every busy morning. A spike needs at least 5 tickets
+  and 3× the usual count (`SITE_SPIKE_MIN`, `SITE_SPIKE_FACTOR`, `SITE_BASELINE_WEEKS`). It only works when
+  tickets name a site; in a real deployment monitoring usually sees a network outage before the queue does.
 - **Untrusted input.** Ticket text goes to the model wrapped in tags, and the system prompt treats it as data.
   Even a successful prompt injection can only change suggested fields that a human reviews. Article IDs
   returned by the model are filtered against the ones it was given.
@@ -153,6 +163,7 @@ app/
   triage/llm.py    Claude triage (structured output)
   triage/rules.py  keyword fallback
   triage/cluster.py  cluster rule (same symptom in the open queue raises impact)
+  triage/site_volume.py  site spike rule (unusual ticket count from one site asks for a human)
 db/schema.sql      tables, indexes, reporting views
 kb/                knowledge-base articles (Markdown)
 n8n/               importable n8n workflows
@@ -170,6 +181,7 @@ tests/
 ## Roadmap
 
 - [x] Cluster check: same symptom in the open queue raises impact
+- [x] Site spike check: unusual ticket count from one site, any category, flags a human
 - [ ] Compare the cluster count with the normal rate per category and site, instead of a fixed threshold
 - [ ] Calibrate impact estimation (held-out evaluation set)
 - [ ] E-mail to ticket through n8n (IMAP trigger → `POST /api/tickets`)

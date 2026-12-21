@@ -18,6 +18,7 @@ from .db import pool
 from .domain import priority_for
 from .triage import TriageResult, triage_ticket
 from .triage.cluster import apply_cluster
+from .triage.site_volume import apply_site_spike, is_site_spike
 
 log = logging.getLogger(__name__)
 
@@ -64,10 +65,12 @@ def ticket_pipeline(*, requester_name: str, requester_email: str, subject: str,
            "error": result.error}
 
     # 4. Cluster check: is this one of several open tickets with the same symptom?
+    #    Site spike check: are there far more tickets than usual from this site?
     #    Then 5. priority (deterministic matrix) and SLA due dates (policy table).
     t0 = time.perf_counter()
     with pool.connection() as conn:
         result, cluster = check_cluster(conn, ticket_id, result)
+        result, cluster["site_volume"] = check_site_volume(conn, ticket_id, result)
         repo.save_triage(conn, ticket_id, result)
         if cluster["is_cluster"]:
             cluster["parent_ticket_id"] = repo.link_cluster(conn, [ticket_id, *result.cluster_ticket_ids])
@@ -93,6 +96,7 @@ def ticket_pipeline(*, requester_name: str, requester_email: str, subject: str,
             "needs_human": result.needs_human,
             "cluster_size": cluster["size"] if cluster["is_cluster"] else None,
             "site": site,
+            "site_spike": bool(cluster["site_volume"] and cluster["site_volume"]["spike"]),
         })
         if not sent:
             reason = "n8n webhook not configured or unreachable"
@@ -119,6 +123,33 @@ def check_cluster(conn, ticket_id: int, result: TriageResult) -> tuple[TriageRes
         "raised": raised,
         "parent_ticket_id": None,
         "escalated_ticket_ids": [],
+    }
+
+
+def check_site_volume(conn, ticket_id: int, result: TriageResult) -> tuple[TriageResult, dict | None]:
+    """Compare the site's ticket count with its usual count; on a spike, ask for a human.
+
+    Returns None as the info when the ticket names no site.
+    """
+    row = repo.site_volume(conn, ticket_id, settings.cluster_window_minutes, settings.site_baseline_weeks)
+    if row is None:
+        return result, None
+    count, baseline = row["count"], round(row["baseline"], 1)
+    spike = is_site_spike(count, baseline, settings.site_spike_min, settings.site_spike_factor)
+    if spike:
+        repo.add_event(conn, ticket_id, "note", "site-spike-rule",
+                       {"text": f"{row['site']}: {count} tickets in the last {settings.cluster_window_minutes} min, "
+                                f"usually {baseline:g} at this hour and weekday. Check whether they are one "
+                                f"incident; impact was not changed."})
+    return apply_site_spike(result, spike), {
+        "site": row["site"],
+        "count": count,
+        "baseline": baseline,
+        "window_minutes": settings.cluster_window_minutes,
+        "baseline_weeks": settings.site_baseline_weeks,
+        "min_count": settings.site_spike_min,
+        "factor": settings.site_spike_factor,
+        "spike": spike,
     }
 
 

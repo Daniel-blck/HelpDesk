@@ -152,6 +152,35 @@ def find_cluster_candidates(conn: Conn, ticket_id: int, category: str, window_mi
     ).fetchall()
 
 
+def site_volume(conn: Conn, ticket_id: int, window_minutes: int, weeks: int) -> dict[str, Any] | None:
+    """Tickets from this ticket's site in the last window, and the usual count.
+
+    `count` includes every ticket from the site (any category, any status)
+    opened in the `window_minutes` up to this ticket, the ticket itself too.
+    `baseline` is the average count in the same window 1..`weeks` weeks ago:
+    same weekday and hour, so a busy Monday morning is compared with other
+    Monday mornings. Returns None when the ticket has no site.
+    """
+    return conn.execute(
+        """
+        WITH me AS (SELECT id, site, created_at FROM tickets WHERE id = %(id)s AND site IS NOT NULL)
+        SELECT me.site,
+               (SELECT count(*) FROM tickets t
+                WHERE lower(t.site) = lower(me.site)
+                  AND t.created_at >  me.created_at - make_interval(mins => %(window)s)
+                  AND t.created_at <= me.created_at) AS count,
+               (SELECT count(*)::float / %(weeks)s
+                FROM generate_series(1, %(weeks)s) AS k
+                JOIN tickets t
+                  ON lower(t.site) = lower(me.site)
+                 AND t.created_at >  me.created_at - make_interval(days => 7 * k, mins => %(window)s)
+                 AND t.created_at <= me.created_at - make_interval(days => 7 * k)) AS baseline
+        FROM me
+        """,
+        {"id": ticket_id, "window": window_minutes, "weeks": weeks},
+    ).fetchone()
+
+
 def link_cluster(conn: Conn, ticket_ids: list[int]) -> int:
     """Point every ticket of a cluster at its oldest ticket (the parent incident)."""
     parent = conn.execute(

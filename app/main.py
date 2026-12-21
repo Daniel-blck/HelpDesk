@@ -177,6 +177,7 @@ def ticket_retriage(ticket_id: int):
     result = triage_ticket(t["subject"], t["description"], kb)
     with pool.connection() as conn:
         result, cluster = service.check_cluster(conn, ticket_id, result)
+        result, _ = service.check_site_volume(conn, ticket_id, result)
         repo.save_triage(conn, ticket_id, result)
         if cluster["is_cluster"]:
             repo.link_cluster(conn, [ticket_id, *result.cluster_ticket_ids])

@@ -186,3 +186,24 @@ def test_cluster_does_not_change_ticket_that_is_already_high_impact():
     original = _triage("high", "low")
     r, raised = apply_cluster(original, [1, 2, 3], threshold=3)
     assert not raised and r.priority == original.priority == "P3"
+
+
+# ------------------------------------------------------------ site spike rule
+
+def test_site_spike_needs_minimum_count_and_factor():
+    from app.triage.site_volume import is_site_spike
+
+    assert is_site_spike(5, 0.0, min_count=5, factor=3)        # quiet site, sudden 5 tickets
+    assert not is_site_spike(4, 0.0, min_count=5, factor=3)    # too few to mean anything
+    assert not is_site_spike(9, 4.0, min_count=5, factor=3)    # busy hour: 9 is normal-ish there
+    assert is_site_spike(12, 4.0, min_count=5, factor=3)
+
+
+def test_site_spike_asks_for_human_but_keeps_impact_and_priority():
+    from app.triage.site_volume import apply_site_spike
+
+    original = _triage("low", "medium")
+    r = apply_site_spike(original, True)
+    assert r.needs_human is True
+    assert (r.impact, r.priority) == (original.impact, original.priority)
+    assert apply_site_spike(original, False) is original

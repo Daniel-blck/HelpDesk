@@ -176,3 +176,66 @@ def test_human_decision_is_not_overridden_by_cluster(client):
     _printer_ticket(client, "Ola Wiśniewska")
     body = client.get(f"/api/tickets/{tid}").json()
     assert (body["triage"]["source"], body["triage"]["impact"]) == ("human", "low")
+
+
+# One network outage, reported as five different problems from one office.
+OUTAGE = [
+    ("Printer does not print", "The printer on floor 2 shows an error and nothing prints."),
+    ("Outlook is not receiving email", "No new mail since this morning, Outlook says disconnected."),
+    ("Internet is very slow", "Web pages take a minute to load."),
+    ("Cannot open the shared drive", "The S: drive is not available on my laptop."),
+    ("Teams calls keep dropping", "Every call drops after a few seconds."),
+]
+
+
+def _stream(client, subject, description, site):
+    import json
+
+    r = client.post("/api/tickets/stream", json={
+        "requester_name": "Test User", "requester_email": "test@example.com",
+        "subject": subject, "description": description, "site": site,
+    })
+    assert r.status_code == 200, r.text
+    return {e["step"]: e for e in (json.loads(line) for line in r.text.splitlines() if line)}
+
+
+def test_site_spike_flags_a_human_without_raising_impact(client):
+    for subject, description in OUTAGE[:4]:
+        events = _stream(client, subject, description, "Kraków office")
+        assert events["cluster"]["site_volume"]["spike"] is False
+    events = _stream(client, *OUTAGE[4], "kraków office")   # site matched case-insensitively
+
+    volume = events["cluster"]["site_volume"]
+    assert (volume["count"], volume["baseline"], volume["spike"]) == (5, 0, True)
+    assert events["cluster"]["is_cluster"] is False          # different symptoms: no cluster
+    assert events["priority"]["impact"] == events["triage"]["impact"]   # impact not changed
+    tid = events["done"]["ticket_id"]
+    body = client.get(f"/api/tickets/{tid}").json()
+    assert body["triage"]["needs_human"] is True
+    assert body["ticket"]["priority"] == events["priority"]["priority"]
+
+
+def test_site_spike_compares_with_the_same_hour_in_past_weeks(client):
+    from datetime import UTC, datetime, timedelta
+
+    from app import repo
+    from app.db import pool
+
+    # A busy site: 4 tickets in this hour on each of the last 4 weeks.
+    week_ago = datetime.now(UTC) - timedelta(days=7, minutes=10)
+    with pool.connection() as conn:
+        for week in range(4):
+            for i in range(4):
+                repo.insert_ticket(conn, requester_name="Past User", requester_email="past@example.com",
+                                   subject=f"Old ticket {week}-{i}", description="Something from before.",
+                                   site="Kraków office",
+                                   created_at=week_ago - timedelta(days=7 * week, minutes=i))
+    for subject, description in OUTAGE:
+        events = _stream(client, subject, description, "Kraków office")
+    volume = events["cluster"]["site_volume"]
+    assert (volume["count"], volume["baseline"], volume["spike"]) == (5, 4, False)   # 5 < 3 x 4
+
+
+def test_ticket_without_site_has_no_site_check(client):
+    events = _stream(client, *OUTAGE[0], None)
+    assert events["cluster"]["site_volume"] is None

@@ -110,6 +110,10 @@ ALTER TABLE ticket_triage ADD COLUMN IF NOT EXISTS cluster_ticket_ids bigint[] N
 CREATE INDEX IF NOT EXISTS tickets_open_category_idx ON tickets (category, created_at)
     WHERE status IN ('new', 'open', 'pending');
 
+-- The site spike check counts recent tickets of one site, in any status.
+CREATE INDEX IF NOT EXISTS tickets_site_created_idx ON tickets (lower(site), created_at)
+    WHERE site IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS ticket_triage_ticket_idx ON ticket_triage (ticket_id, created_at);
 
 CREATE TABLE IF NOT EXISTS ticket_events (
